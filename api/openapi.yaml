@@ -1,0 +1,468 @@
+openapi: 3.0.3
+info:
+  title: API de registro y sesiones de usuarios
+  version: 1.0.0
+  description: 'API para registrar usuarios, emitir identificadores de sesión persistentes,
+
+    consultar usuarios registrados y sesiones activas, renovar la sesión propia
+
+    y desregistrarse revocando la sesión.
+
+    '
+servers:
+- url: http://localhost:8080
+  description: Entorno local
+tags:
+- name: System
+- name: Registration
+- name: Users
+- name: Sessions
+paths:
+  /health:
+    get:
+      tags:
+      - System
+      operationId: getHealth
+      summary: Comprobar el estado del servicio y de la persistencia
+      responses:
+        '200':
+          description: Servicio disponible
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HealthResponse'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+  /registrations:
+    post:
+      tags:
+      - Registration
+      operationId: registerUser
+      summary: Registrar un usuario
+      description: 'Crea un usuario persistido. En modo JWT opcional, el cliente debe enviar Authorization: Bearer <accessToken>. La respuesta no devuelve accessToken.'
+      security:
+      - {}
+      - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UserRegistrationRequest'
+      responses:
+        '201':
+          description: Usuario registrado
+          headers:
+            Location:
+              description: URI del usuario creado
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/User'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+  /users:
+    get:
+      tags:
+      - Users
+      operationId: listRegisteredUsers
+      summary: Listar los usuarios registrados
+      description: 'Devuelve los usuarios registrados actualmente. Si se implementa JWT, valida Authorization: Bearer <accessToken>.'
+      security:
+      - {}
+      - BearerAuth: []
+      parameters:
+      - $ref: '#/components/parameters/Limit'
+      - $ref: '#/components/parameters/Offset'
+      responses:
+        '200':
+          description: Usuarios registrados
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/UserListResponse'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/InvalidToken'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+        '503':
+          $ref: '#/components/responses/ServiceUnavailable'
+    head:
+      tags:
+      - Users
+      operationId: headRegisteredUsers
+      summary: Obtener metadatos del listado sin cuerpo
+      security:
+      - {}
+      - BearerAuth: []
+      responses:
+        '200':
+          description: Cabeceras del listado
+          headers:
+            X-Total-Count:
+              schema:
+                type: integer
+                minimum: 0
+        '401':
+          $ref: '#/components/responses/InvalidToken'
+    options:
+      tags:
+      - Users
+      operationId: optionsUsers
+      summary: Obtener los métodos permitidos
+      responses:
+        '204':
+          description: Métodos permitidos
+          headers:
+            Allow:
+              schema:
+                type: string
+                example: GET, HEAD, OPTIONS
+  /users/{userId}:
+    parameters:
+    - $ref: '#/components/parameters/UserId'
+    get:
+      tags:
+      - Users
+      operationId: getUser
+      summary: Consultar un usuario registrado
+      security:
+      - {}
+      - BearerAuth: []
+      responses:
+        '200':
+          description: Usuario encontrado
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/User'
+        '401':
+          $ref: '#/components/responses/InvalidToken'
+        '404':
+          $ref: '#/components/responses/UserNotFound'
+    put:
+      tags:
+      - Users
+      operationId: replaceCurrentUser
+      summary: Sustituir completamente los datos del usuario de la sesión
+      description: Solo puede modificarse el usuario propietario de la autenticación.
+      security:
+      - {}
+      - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UserReplaceRequest'
+      responses:
+        '200':
+          description: Usuario sustituido
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/User'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/InvalidToken'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/UserNotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+    patch:
+      tags:
+      - Users
+      operationId: updateCurrentUser
+      summary: Modificar parcialmente los datos del usuario de la sesión
+      description: Solo puede modificarse el usuario propietario de la autenticación.
+      security:
+      - {}
+      - BearerAuth: []
+      requestBody:
+        required: true
+        content:
+          application/merge-patch+json:
+            schema:
+              $ref: '#/components/schemas/UserPatchRequest'
+          application/json:
+            schema:
+              $ref: '#/components/schemas/UserPatchRequest'
+      responses:
+        '200':
+          description: Usuario actualizado
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/User'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/InvalidToken'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/UserNotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+        '415':
+          $ref: '#/components/responses/UnsupportedMediaType'
+        '422':
+          $ref: '#/components/responses/UnprocessableEntity'
+    delete:
+      tags:
+      - Registration
+      operationId: unregisterCurrentUser
+      summary: Desregistrar el usuario
+      description: Elimina el usuario de forma persistente.
+      security:
+      - {}
+      - BearerAuth: []
+      responses:
+        '204':
+          description: Usuario desregistrado y sesión revocada
+        '401':
+          $ref: '#/components/responses/InvalidToken'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/UserNotFound'
+        '500':
+          $ref: '#/components/responses/InternalServerError'
+components:
+  securitySchemes:
+    BearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: 'JWT opcional. El cliente debe obtenerlo previamente y enviarlo en POST /registrations y en cada solicitud protegida mediante Authorization: Bearer <accessToken>. RegistrationResponse no devuelve el token. El claim sub identifica al usuario registrado y exp determina la expiración devuelta por POST /registrations.
+
+        '
+  parameters:
+    UserId:
+      name: userId
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    Limit:
+      name: limit
+      in: query
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 100
+        default: 20
+    Offset:
+      name: offset
+      in: query
+      schema:
+        type: integer
+        minimum: 0
+        default: 0
+  schemas:
+    UserRegistrationRequest:
+      type: object
+      additionalProperties: false
+      required:
+      - username
+      - email
+      - displayName
+      properties:
+        username:
+          type: string
+          minLength: 3
+          maxLength: 50
+          pattern: ^[a-zA-Z0-9._-]+$
+          example: ana.garcia
+        email:
+          type: string
+          format: email
+          maxLength: 254
+          example: ana.garcia@example.com
+        displayName:
+          type: string
+          minLength: 1
+          maxLength: 100
+          example: Ana García
+    UserReplaceRequest:
+      allOf:
+      - $ref: '#/components/schemas/UserRegistrationRequest'
+    UserPatchRequest:
+      type: object
+      additionalProperties: false
+      minProperties: 1
+      properties:
+        username:
+          type: string
+          minLength: 3
+          maxLength: 50
+          pattern: ^[a-zA-Z0-9._-]+$
+        email:
+          type: string
+          format: email
+          maxLength: 254
+        displayName:
+          type: string
+          minLength: 1
+          maxLength: 100
+    User:
+      type: object
+      required:
+      - id
+      - username
+      - email
+      - displayName
+      - registeredAt
+      - updatedAt
+      properties:
+        id:
+          type: string
+          format: uuid
+        username:
+          type: string
+        email:
+          type: string
+          format: email
+        displayName:
+          type: string
+        registeredAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+    UserListResponse:
+      type: object
+      required:
+      - items
+      - limit
+      - offset
+      - total
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/User'
+        limit:
+          type: integer
+        offset:
+          type: integer
+        total:
+          type: integer
+          minimum: 0
+    HealthResponse:
+      type: object
+      required:
+      - status
+      - database
+      - time
+      properties:
+        status:
+          type: string
+          enum:
+          - ok
+        database:
+          type: string
+          enum:
+          - ok
+        time:
+          type: string
+          format: date-time
+    Error:
+      type: object
+      additionalProperties: false
+      required:
+      - code
+      - message
+      - requestId
+      - details
+      properties:
+        code:
+          type: string
+          example: SESSION_EXPIRED
+        message:
+          type: string
+          example: The session has expired
+        requestId:
+          type: string
+          format: uuid
+        details:
+          type: array
+          items:
+            type: object
+            additionalProperties: true
+  responses:
+    BadRequest:
+      description: Petición incorrecta
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    Forbidden:
+      description: La sesión no pertenece al usuario indicado
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    UserNotFound:
+      description: Usuario no encontrado
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    Conflict:
+      description: Conflicto de unicidad o estado
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    UnsupportedMediaType:
+      description: Content-Type no soportado
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    UnprocessableEntity:
+      description: Datos sintácticamente válidos pero no aceptables
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    InternalServerError:
+      description: Error interno
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    ServiceUnavailable:
+      description: Persistencia no disponible
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    InvalidToken:
+      description: Token JWT ausente, expirado o inválido, si se implementa autenticación JWT
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
