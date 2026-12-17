@@ -1,0 +1,12 @@
+# Binaries & temporary reference files
+bin/
+tmp/
+
+# Local SQLite database files
+data/
+*.db
+*.db-shm
+*.db-wal
+
+# Local secrets & runtime configs
+.env
