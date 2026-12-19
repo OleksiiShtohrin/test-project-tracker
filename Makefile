@@ -18,7 +18,6 @@ vet:
 clean:
 	rm -rf bin/
 
-re:
-	clean build
+re: clean build
 
 .PHONY: build run-server test vet clean re
