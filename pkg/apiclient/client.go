@@ -63,10 +63,26 @@ type APIError struct {
 }
 
 func (e *APIError) Error() string {
+	base := fmt.Sprintf("HTTP %d: %s", e.StatusCode, e.Message)
 	if e.Code != "" {
-		return fmt.Sprintf("HTTP %d (%s): %s [requestId=%s]", e.StatusCode, e.Code, e.Message, e.RequestID)
+		base = fmt.Sprintf("HTTP %d (%s): %s [requestId=%s]", e.StatusCode, e.Code, e.Message, e.RequestID)
 	}
-	return fmt.Sprintf("HTTP %d: %s", e.StatusCode, e.Message)
+	if len(e.Details) == 0 {
+		return base
+	}
+	parts := make([]string, 0, len(e.Details))
+	for _, d := range e.Details {
+		if field, ok := d["field"]; ok {
+			if msg, ok := d["message"]; ok {
+				parts = append(parts, fmt.Sprintf("%v: %v", field, msg))
+				continue
+			}
+		}
+		if raw, err := json.Marshal(d); err == nil {
+			parts = append(parts, string(raw))
+		}
+	}
+	return fmt.Sprintf("%s details=[%s]", base, strings.Join(parts, "; "))
 }
 
 // Client communicates exclusively with the presence server via HTTP/JSON.
@@ -110,10 +126,10 @@ func (c *Client) Register(ctx context.Context, input RegisterRequest) (User, err
 
 func (c *Client) ListUsers(ctx context.Context, limit, offset int) (UserListResponse, error) {
 	q := url.Values{}
-	if limit > 0 {
+	if limit != 0 {
 		q.Set("limit", strconv.Itoa(limit))
 	}
-	if offset > 0 {
+	if offset != 0 {
 		q.Set("offset", strconv.Itoa(offset))
 	}
 	path := "/users"

@@ -36,7 +36,7 @@ func main() {
 
 	repo, err := repository.NewSQLiteUserRepository(ctx, cfg.DatabaseURL)
 	if err != nil {
-		logger.Error("failed to initialize persistence", slog.String("error", err.Error()))
+		logger.Error("failed to initialize persistence", slog.String("database_driver", cfg.DatabaseDriver))
 		os.Exit(1)
 	}
 	defer func() {
