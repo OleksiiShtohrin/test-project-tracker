@@ -23,17 +23,15 @@ const maxBodyBytes = 1 << 20 // 1 MiB
 
 // Handler exposes the HTTP/JSON API defined in api/openapi.yaml.
 type Handler struct {
-	svc     *service.UserService
-	logger  *slog.Logger
-	timeout time.Duration
+	svc    *service.UserService
+	logger *slog.Logger
 }
 
 // NewHandler constructs the root HTTP handler with routes and middleware.
 func NewHandler(svc *service.UserService, logger *slog.Logger, timeout time.Duration) http.Handler {
 	h := &Handler{
-		svc:     svc,
-		logger:  logger,
-		timeout: timeout,
+		svc:    svc,
+		logger: logger,
 	}
 
 	mux := http.NewServeMux()
@@ -402,10 +400,6 @@ func (h *Handler) writeDomainError(w http.ResponseWriter, r *http.Request, err e
 		writeError(w, r, http.StatusNotFound, "USER_NOT_FOUND", "User not found", nil)
 	case errors.Is(err, domain.ErrConflict):
 		writeError(w, r, http.StatusConflict, "CONFLICT", "Username or email already exists", nil)
-	case errors.Is(err, domain.ErrUnauthorized):
-		writeError(w, r, http.StatusUnauthorized, "INVALID_TOKEN", "Missing, expired, or invalid JWT token", nil)
-	case errors.Is(err, domain.ErrForbidden):
-		writeError(w, r, http.StatusForbidden, "FORBIDDEN", "Operation not allowed for another user", nil)
 	case errors.Is(err, domain.ErrUnavailable), errors.Is(err, context.DeadlineExceeded):
 		h.logger.Error("persistence unavailable",
 			slog.String("request_id", RequestIDFromContext(r.Context())),

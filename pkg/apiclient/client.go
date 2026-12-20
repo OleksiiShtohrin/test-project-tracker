@@ -72,12 +72,11 @@ func (e *APIError) Error() string {
 // Client communicates exclusively with the presence server via HTTP/JSON.
 type Client struct {
 	baseURL    string
-	token      string
 	httpClient *http.Client
 }
 
 // New validates baseURL and creates a new API client.
-func New(baseURL, token string, timeout time.Duration) (*Client, error) {
+func New(baseURL string, timeout time.Duration) (*Client, error) {
 	u, err := url.Parse(strings.TrimSpace(baseURL))
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
 		return nil, fmt.Errorf("invalid baseURL %q: must be a valid http(s) URL", baseURL)
@@ -87,7 +86,6 @@ func New(baseURL, token string, timeout time.Duration) (*Client, error) {
 	}
 	return &Client{
 		baseURL: strings.TrimRight(u.String(), "/"),
-		token:   strings.TrimSpace(token),
 		httpClient: &http.Client{
 			Timeout: timeout,
 		},
@@ -96,7 +94,7 @@ func New(baseURL, token string, timeout time.Duration) (*Client, error) {
 
 func (c *Client) Health(ctx context.Context) (HealthResponse, error) {
 	var res HealthResponse
-	if err := c.doJSON(ctx, http.MethodGet, "/health", "", nil, false, &res); err != nil {
+	if err := c.doJSON(ctx, http.MethodGet, "/health", "", nil, &res); err != nil {
 		return HealthResponse{}, err
 	}
 	return res, nil
@@ -104,7 +102,7 @@ func (c *Client) Health(ctx context.Context) (HealthResponse, error) {
 
 func (c *Client) Register(ctx context.Context, input RegisterRequest) (User, error) {
 	var user User
-	if err := c.doJSON(ctx, http.MethodPost, "/registrations", "application/json", input, true, &user); err != nil {
+	if err := c.doJSON(ctx, http.MethodPost, "/registrations", "application/json", input, &user); err != nil {
 		return User{}, err
 	}
 	return user, nil
@@ -124,14 +122,14 @@ func (c *Client) ListUsers(ctx context.Context, limit, offset int) (UserListResp
 	}
 
 	var res UserListResponse
-	if err := c.doJSON(ctx, http.MethodGet, path, "", nil, true, &res); err != nil {
+	if err := c.doJSON(ctx, http.MethodGet, path, "", nil, &res); err != nil {
 		return UserListResponse{}, err
 	}
 	return res, nil
 }
 
 func (c *Client) HeadUsers(ctx context.Context) (int, error) {
-	resp, err := c.doRaw(ctx, http.MethodHead, "/users", "", nil, true)
+	resp, err := c.doRaw(ctx, http.MethodHead, "/users", "", nil)
 	if err != nil {
 		return 0, err
 	}
@@ -149,7 +147,7 @@ func (c *Client) HeadUsers(ctx context.Context) (int, error) {
 }
 
 func (c *Client) OptionsUsers(ctx context.Context) (string, error) {
-	resp, err := c.doRaw(ctx, http.MethodOptions, "/users", "", nil, false)
+	resp, err := c.doRaw(ctx, http.MethodOptions, "/users", "", nil)
 	if err != nil {
 		return "", err
 	}
@@ -164,7 +162,7 @@ func (c *Client) OptionsUsers(ctx context.Context) (string, error) {
 func (c *Client) GetUser(ctx context.Context, userID string) (User, error) {
 	var user User
 	path := "/users/" + url.PathEscape(userID)
-	if err := c.doJSON(ctx, http.MethodGet, path, "", nil, true, &user); err != nil {
+	if err := c.doJSON(ctx, http.MethodGet, path, "", nil, &user); err != nil {
 		return User{}, err
 	}
 	return user, nil
@@ -173,7 +171,7 @@ func (c *Client) GetUser(ctx context.Context, userID string) (User, error) {
 func (c *Client) ReplaceUser(ctx context.Context, userID string, input RegisterRequest) (User, error) {
 	var user User
 	path := "/users/" + url.PathEscape(userID)
-	if err := c.doJSON(ctx, http.MethodPut, path, "application/json", input, true, &user); err != nil {
+	if err := c.doJSON(ctx, http.MethodPut, path, "application/json", input, &user); err != nil {
 		return User{}, err
 	}
 	return user, nil
@@ -182,7 +180,7 @@ func (c *Client) ReplaceUser(ctx context.Context, userID string, input RegisterR
 func (c *Client) PatchUser(ctx context.Context, userID string, patch PatchRequest) (User, error) {
 	var user User
 	path := "/users/" + url.PathEscape(userID)
-	if err := c.doJSON(ctx, http.MethodPatch, path, "application/merge-patch+json", patch, true, &user); err != nil {
+	if err := c.doJSON(ctx, http.MethodPatch, path, "application/merge-patch+json", patch, &user); err != nil {
 		return User{}, err
 	}
 	return user, nil
@@ -190,10 +188,10 @@ func (c *Client) PatchUser(ctx context.Context, userID string, patch PatchReques
 
 func (c *Client) DeleteUser(ctx context.Context, userID string) error {
 	path := "/users/" + url.PathEscape(userID)
-	return c.doJSON(ctx, http.MethodDelete, path, "", nil, true, nil)
+	return c.doJSON(ctx, http.MethodDelete, path, "", nil, nil)
 }
 
-func (c *Client) doRaw(ctx context.Context, method, path, contentType string, body any, withAuth bool) (*http.Response, error) {
+func (c *Client) doRaw(ctx context.Context, method, path, contentType string, body any) (*http.Response, error) {
 	var reader io.Reader
 	if body != nil {
 		data, err := json.Marshal(body)
@@ -211,9 +209,6 @@ func (c *Client) doRaw(ctx context.Context, method, path, contentType string, bo
 		req.Header.Set("Content-Type", contentType)
 	}
 	req.Header.Set("Accept", "application/json")
-	if withAuth && c.token != "" {
-		req.Header.Set("Authorization", "Bearer "+c.token)
-	}
 
 	resp, err := c.httpClient.Do(req)
 	if err != nil {
@@ -222,8 +217,8 @@ func (c *Client) doRaw(ctx context.Context, method, path, contentType string, bo
 	return resp, nil
 }
 
-func (c *Client) doJSON(ctx context.Context, method, path, contentType string, body any, withAuth bool, out any) error {
-	resp, err := c.doRaw(ctx, method, path, contentType, body, withAuth)
+func (c *Client) doJSON(ctx context.Context, method, path, contentType string, body any, out any) error {
+	resp, err := c.doRaw(ctx, method, path, contentType, body)
 	if err != nil {
 		return err
 	}
