@@ -110,8 +110,49 @@ func TestReplacePatchDeleteAndUnavailable(t *testing.T) {
 		RegisteredAt: now,
 		UpdatedAt:    now,
 	}
+	other := domain.User{
+		ID:           "66666666-6666-6666-6666-666666666666",
+		Username:     "maria",
+		Email:        "maria@example.com",
+		DisplayName:  "Maria",
+		RegisteredAt: now,
+		UpdatedAt:    now,
+	}
 	if err := repo.Create(ctx, user); err != nil {
-		t.Fatalf("Create() error: %v", err)
+		t.Fatalf("Create(user) error: %v", err)
+	}
+	if err := repo.Create(ctx, other); err != nil {
+		t.Fatalf("Create(other) error: %v", err)
+	}
+
+	// Replace updates all mutable fields and preserves RegisteredAt.
+	replaced := user
+	replaced.Username = "alex.replaced"
+	replaced.Email = "alex.replaced@example.com"
+	replaced.DisplayName = "Alex Replaced"
+	replaced.UpdatedAt = now.Add(30 * time.Second)
+	if err := repo.Replace(ctx, replaced); err != nil {
+		t.Fatalf("Replace() error: %v", err)
+	}
+	gotReplaced, err := repo.FindByID(ctx, user.ID)
+	if err != nil {
+		t.Fatalf("FindByID() after Replace error: %v", err)
+	}
+	if gotReplaced.Username != "alex.replaced" || gotReplaced.Email != "alex.replaced@example.com" || gotReplaced.DisplayName != "Alex Replaced" {
+		t.Errorf("Replace() stored %+v", gotReplaced)
+	}
+
+	// Replace conflict on another user's email must return ErrConflict.
+	conflictReplace := replaced
+	conflictReplace.Email = other.Email
+	if err := repo.Replace(ctx, conflictReplace); !errors.Is(err, domain.ErrConflict) {
+		t.Errorf("Replace() conflict error = %v, want ErrConflict", err)
+	}
+
+	// Patch conflict on another user's username must return ErrConflict.
+	dupName := other.Username
+	if _, err := repo.Patch(ctx, user.ID, domain.UserPatch{Username: &dupName, UpdatedAt: now.Add(time.Minute)}); !errors.Is(err, domain.ErrConflict) {
+		t.Errorf("Patch() conflict error = %v, want ErrConflict", err)
 	}
 
 	// Patch only DisplayName; Username and Email must remain untouched.
@@ -123,7 +164,7 @@ func TestReplacePatchDeleteAndUnavailable(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Patch() error: %v", err)
 	}
-	if patched.DisplayName != "Oleksii" || patched.Username != "alex" || patched.Email != "alex@example.com" {
+	if patched.DisplayName != "Oleksii" || patched.Username != "alex.replaced" || patched.Email != "alex.replaced@example.com" {
 		t.Errorf("Patch() got %+v", patched)
 	}
 
