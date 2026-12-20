@@ -92,6 +92,8 @@ func Load(path string) (Config, error) {
 				return Config{}, fmt.Errorf("config line %d: DATABASE_URL cannot be empty", lineNum)
 			}
 			cfg.DatabaseURL = val
+		default:
+			return Config{}, fmt.Errorf("config line %d: unknown key %q", lineNum, key)
 		}
 	}
 
