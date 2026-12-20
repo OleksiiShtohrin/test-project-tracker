@@ -40,7 +40,7 @@ func (cf *commonFlags) newClient() (*apiclient.Client, error) {
 		u.Host = fmt.Sprintf("%s:%d", u.Hostname(), cf.serverPort)
 		rawURL = u.String()
 	}
-	return apiclient.New(rawURL, cf.token, cf.timeout), nil
+	return apiclient.New(rawURL, cf.token, cf.timeout)
 }
 
 func main() {

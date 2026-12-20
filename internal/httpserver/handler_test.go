@@ -155,3 +155,65 @@ func TestHTTPErrorCasesAndDBOutage503(t *testing.T) {
 		t.Errorf("GET /users after DB close = %d, want 503", rec.Code)
 	}
 }
+
+func TestHTTPEdgeCasesTable(t *testing.T) {
+	h, _ := setupTestServer(t)
+
+	// Seed one user so we can test PATCH/PUT/GET edge cases on a real UUID.
+	seedReq := httptest.NewRequest(http.MethodPost, "/registrations", bytes.NewBufferString(`{"username":"seed.user","email":"seed@example.com","displayName":"Seed User"}`))
+	seedReq.Header.Set("Content-Type", "application/json")
+	seedRec := httptest.NewRecorder()
+	h.ServeHTTP(seedRec, seedReq)
+	var seeded domain.User
+	if err := json.NewDecoder(seedRec.Body).Decode(&seeded); err != nil {
+		t.Fatalf("decode seeded user: %v", err)
+	}
+
+	tests := []struct {
+		name        string
+		method      string
+		target      string
+		contentType string
+		body        string
+		wantStatus  int
+	}{
+		{name: "invalid UUID on GET", method: http.MethodGet, target: "/users/not-a-uuid", wantStatus: http.StatusBadRequest},
+		{name: "unknown JSON field on POST", method: http.MethodPost, target: "/registrations", contentType: "application/json", body: `{"username":"u2","email":"u2@example.com","displayName":"U2","extra":"boom"}`, wantStatus: http.StatusBadRequest},
+		{name: "trailing garbage after JSON", method: http.MethodPost, target: "/registrations", contentType: "application/json", body: `{"username":"u2","email":"u2@example.com","displayName":"U2"}{"x":1}`, wantStatus: http.StatusBadRequest},
+		{name: "null body on POST", method: http.MethodPost, target: "/registrations", contentType: "application/json", body: `null`, wantStatus: http.StatusBadRequest},
+		{name: "PATCH with explicit null field", method: http.MethodPatch, target: "/users/" + seeded.ID, contentType: "application/json", body: `{"username":"valid.new","displayName":null}`, wantStatus: http.StatusUnprocessableEntity},
+		{name: "PATCH with wrong field type", method: http.MethodPatch, target: "/users/" + seeded.ID, contentType: "application/json", body: `{"displayName":123}`, wantStatus: http.StatusBadRequest},
+		{name: "PATCH with empty object", method: http.MethodPatch, target: "/users/" + seeded.ID, contentType: "application/json", body: `{}`, wantStatus: http.StatusUnprocessableEntity},
+		{name: "invalid limit query param", method: http.MethodGet, target: "/users?limit=999", wantStatus: http.StatusBadRequest},
+		{name: "negative offset query param", method: http.MethodGet, target: "/users?offset=-1", wantStatus: http.StatusBadRequest},
+		{name: "valid pagination query", method: http.MethodGet, target: "/users?limit=1&offset=0", wantStatus: http.StatusOK},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			req := httptest.NewRequest(tc.method, tc.target, bytes.NewBufferString(tc.body))
+			if tc.contentType != "" {
+				req.Header.Set("Content-Type", tc.contentType)
+			}
+			rec := httptest.NewRecorder()
+			h.ServeHTTP(rec, req)
+			if rec.Code != tc.wantStatus {
+				t.Errorf("%s: got status %d (%s), want %d", tc.name, rec.Code, rec.Body.String(), tc.wantStatus)
+			}
+		})
+	}
+}
+
+func TestRecoverMiddlewareReturns500(t *testing.T) {
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	panicking := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		panic("boom")
+	})
+	h := requestIDMiddleware(loggingMiddleware(logger)(recoverMiddleware(logger)(panicking)))
+
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/boom", nil))
+	if rec.Code != http.StatusInternalServerError {
+		t.Fatalf("panic recovery status = %d, want 500", rec.Code)
+	}
+}

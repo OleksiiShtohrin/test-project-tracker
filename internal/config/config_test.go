@@ -68,3 +68,34 @@ func TestLoadInvalidTimeout(t *testing.T) {
 		t.Fatal("Load() expected error for invalid timeout, got nil")
 	}
 }
+
+func TestLoadInvalidConfigs(t *testing.T) {
+	tests := []struct {
+		name    string
+		content string
+	}{
+		{name: "unknown key typo", content: "SERVER_POR=9090\n"},
+		{name: "invalid log level", content: "LOG_LEVEL=verbose\n"},
+		{name: "bad line format", content: "JUST_A_LINE_WITHOUT_EQUALS\n"},
+		{name: "unsupported driver", content: "DATABASE_DRIVER=postgres\n"},
+		{name: "empty database url", content: "DATABASE_URL=\n"},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			cfgPath := filepath.Join(t.TempDir(), "bad.env")
+			if err := os.WriteFile(cfgPath, []byte(tc.content), 0o600); err != nil {
+				t.Fatalf("write temp config: %v", err)
+			}
+			if _, err := Load(cfgPath); err == nil {
+				t.Fatalf("Load() expected error for case %q, got nil", tc.name)
+			}
+		})
+	}
+}
+
+func TestLoadMissingFile(t *testing.T) {
+	if _, err := Load(filepath.Join(t.TempDir(), "does-not-exist.env")); err == nil {
+		t.Fatal("Load() expected error for missing file, got nil")
+	}
+}
