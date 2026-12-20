@@ -1,6 +1,7 @@
 package httpserver
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -61,12 +62,6 @@ type userRegistrationRequest struct {
 	Username    string `json:"username"`
 	Email       string `json:"email"`
 	DisplayName string `json:"displayName"`
-}
-
-type userPatchRequest struct {
-	Username    *string `json:"username"`
-	Email       *string `json:"email"`
-	DisplayName *string `json:"displayName"`
 }
 
 type userListResponse struct {
@@ -223,17 +218,18 @@ func (h *Handler) patchUser(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	var req userPatchRequest
-	if err := decodeStrictJSON(w, r, &req); err != nil {
+	patch, err := decodeStrictPatch(w, r)
+	if err != nil {
+		var valErr *domain.ValidationError
+		if errors.As(err, &valErr) {
+			h.writeDomainError(w, r, err)
+			return
+		}
 		writeError(w, r, http.StatusBadRequest, "BAD_REQUEST", err.Error(), nil)
 		return
 	}
 
-	user, err := h.svc.Patch(r.Context(), id, domain.UserPatch{
-		Username:    req.Username,
-		Email:       req.Email,
-		DisplayName: req.DisplayName,
-	})
+	user, err := h.svc.Patch(r.Context(), id, patch)
 	if err != nil {
 		h.writeDomainError(w, r, err)
 		return
@@ -303,21 +299,88 @@ func hasMediaType(r *http.Request, allowed ...string) bool {
 	return false
 }
 
-func decodeStrictJSON(w http.ResponseWriter, r *http.Request, dst any) error {
+func readSingleJSONObject(w http.ResponseWriter, r *http.Request) ([]byte, error) {
 	r.Body = http.MaxBytesReader(w, r.Body, maxBodyBytes)
 	dec := json.NewDecoder(r.Body)
-	dec.DisallowUnknownFields()
 
-	if err := dec.Decode(dst); err != nil {
+	var raw json.RawMessage
+	if err := dec.Decode(&raw); err != nil {
 		if errors.Is(err, io.EOF) {
-			return errors.New("request body must not be empty")
+			return nil, errors.New("request body must not be empty")
 		}
-		return fmt.Errorf("invalid JSON payload: %w", err)
+		return nil, fmt.Errorf("invalid JSON payload: %w", err)
 	}
 	if err := dec.Decode(&struct{}{}); !errors.Is(err, io.EOF) {
-		return errors.New("request body must contain a single JSON object")
+		return nil, errors.New("request body must contain a single JSON object")
+	}
+
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || trimmed[0] != '{' {
+		return nil, errors.New("request body must be a JSON object")
+	}
+	return trimmed, nil
+}
+
+func decodeStrictJSON(w http.ResponseWriter, r *http.Request, dst any) error {
+	raw, err := readSingleJSONObject(w, r)
+	if err != nil {
+		return err
+	}
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(dst); err != nil {
+		return fmt.Errorf("invalid JSON payload: %w", err)
 	}
 	return nil
+}
+
+func decodeStrictPatch(w http.ResponseWriter, r *http.Request) (domain.UserPatch, error) {
+	raw, err := readSingleJSONObject(w, r)
+	if err != nil {
+		return domain.UserPatch{}, err
+	}
+
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &fields); err != nil {
+		return domain.UserPatch{}, fmt.Errorf("invalid JSON payload: %w", err)
+	}
+
+	var patch domain.UserPatch
+	var nullErrs []domain.FieldError
+
+	for key, val := range fields {
+		switch key {
+		case "username", "email", "displayName":
+		default:
+			return domain.UserPatch{}, fmt.Errorf("unknown field %q", key)
+		}
+
+		if bytes.Equal(bytes.TrimSpace(val), []byte("null")) {
+			nullErrs = append(nullErrs, domain.FieldError{
+				Field:   key,
+				Message: "must not be null",
+			})
+			continue
+		}
+
+		var s string
+		if err := json.Unmarshal(val, &s); err != nil {
+			return domain.UserPatch{}, fmt.Errorf("field %q must be a string", key)
+		}
+		switch key {
+		case "username":
+			patch.Username = &s
+		case "email":
+			patch.Email = &s
+		case "displayName":
+			patch.DisplayName = &s
+		}
+	}
+
+	if len(nullErrs) > 0 {
+		return domain.UserPatch{}, &domain.ValidationError{Fields: nullErrs}
+	}
+	return patch, nil
 }
 
 func (h *Handler) writeDomainError(w http.ResponseWriter, r *http.Request, err error) {
