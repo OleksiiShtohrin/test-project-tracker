@@ -81,7 +81,21 @@ func TestFullUserLifecycleHTTP(t *testing.T) {
 		t.Errorf("OPTIONS /users = code:%d allow:%q", rec.Code, rec.Header().Get("Allow"))
 	}
 
-	// 6. PATCH /users/{id} with application/merge-patch+json -> 200 OK
+	// 6. GET /users/{id} -> 200 OK with full user fields
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/users/"+created.ID, nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET /users/{id} = %d, want 200", rec.Code)
+	}
+	var fetched domain.User
+	if err := json.NewDecoder(rec.Body).Decode(&fetched); err != nil {
+		t.Fatalf("decode GET user: %v", err)
+	}
+	if fetched.ID != created.ID || fetched.Username != "ana.garcia" || fetched.Email != "ana@example.com" {
+		t.Errorf("GET /users/{id} = %+v", fetched)
+	}
+
+	// 7. PATCH /users/{id} with application/merge-patch+json -> 200 OK
 	req = httptest.NewRequest(http.MethodPatch, "/users/"+created.ID, bytes.NewBufferString(`{"displayName":"Ana G."}`))
 	req.Header.Set("Content-Type", "application/merge-patch+json")
 	rec = httptest.NewRecorder()
@@ -89,8 +103,15 @@ func TestFullUserLifecycleHTTP(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("PATCH = %d (%s), want 200", rec.Code, rec.Body.String())
 	}
+	var patched domain.User
+	if err := json.NewDecoder(rec.Body).Decode(&patched); err != nil {
+		t.Fatalf("decode PATCH user: %v", err)
+	}
+	if patched.DisplayName != "Ana G." || patched.Username != "ana.garcia" || !patched.RegisteredAt.Equal(created.RegisteredAt) {
+		t.Errorf("PATCH body = %+v", patched)
+	}
 
-	// 7. PUT /users/{id} -> 200 OK
+	// 8. PUT /users/{id} -> 200 OK
 	req = httptest.NewRequest(http.MethodPut, "/users/"+created.ID, bytes.NewBufferString(`{"username":"ana.new","email":"ana.new@example.com","displayName":"Ana New"}`))
 	req.Header.Set("Content-Type", "application/json")
 	rec = httptest.NewRecorder()
@@ -98,8 +119,15 @@ func TestFullUserLifecycleHTTP(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("PUT = %d (%s), want 200", rec.Code, rec.Body.String())
 	}
+	var replaced domain.User
+	if err := json.NewDecoder(rec.Body).Decode(&replaced); err != nil {
+		t.Fatalf("decode PUT user: %v", err)
+	}
+	if replaced.Username != "ana.new" || replaced.Email != "ana.new@example.com" || replaced.DisplayName != "Ana New" || !replaced.RegisteredAt.Equal(created.RegisteredAt) {
+		t.Errorf("PUT body = %+v", replaced)
+	}
 
-	// 8. DELETE /users/{id} -> 204 No Content, then GET -> 404 Not Found
+	// 9. DELETE /users/{id} -> 204 No Content, then GET -> 404 Not Found
 	rec = httptest.NewRecorder()
 	h.ServeHTTP(rec, httptest.NewRequest(http.MethodDelete, "/users/"+created.ID, nil))
 	if rec.Code != http.StatusNoContent {
@@ -215,5 +243,105 @@ func TestRecoverMiddlewareReturns500(t *testing.T) {
 	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/boom", nil))
 	if rec.Code != http.StatusInternalServerError {
 		t.Fatalf("panic recovery status = %d, want 500", rec.Code)
+	}
+}
+
+func TestHTTPConflictPaginationAndRestart(t *testing.T) {
+	dbPath := filepath.Join(t.TempDir(), "restart_http.db")
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+
+	repo1, err := repository.NewSQLiteUserRepository(context.Background(), dbPath)
+	if err != nil {
+		t.Fatalf("open repo1: %v", err)
+	}
+	h1 := NewHandler(service.NewUserService(repo1), logger, 5*time.Second)
+
+	register := func(h http.Handler, payload string) domain.User {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodPost, "/registrations", bytes.NewBufferString(payload))
+		req.Header.Set("Content-Type", "application/json")
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code != http.StatusCreated {
+			t.Fatalf("POST /registrations = %d (%s), want 201", rec.Code, rec.Body.String())
+		}
+		var u domain.User
+		if err := json.NewDecoder(rec.Body).Decode(&u); err != nil {
+			t.Fatalf("decode user: %v", err)
+		}
+		return u
+	}
+
+	u1 := register(h1, `{"username":"first.user","email":"first@example.com","displayName":"First"}`)
+	u2 := register(h1, `{"username":"second.user","email":"second@example.com","displayName":"Second"}`)
+
+	// PUT conflict -> 409
+	req := httptest.NewRequest(http.MethodPut, "/users/"+u1.ID, bytes.NewBufferString(`{"username":"first.user","email":"second@example.com","displayName":"First"}`))
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	h1.ServeHTTP(rec, req)
+	if rec.Code != http.StatusConflict {
+		t.Errorf("PUT conflict = %d, want 409", rec.Code)
+	}
+
+	// PATCH conflict -> 409
+	req = httptest.NewRequest(http.MethodPatch, "/users/"+u1.ID, bytes.NewBufferString(`{"username":"second.user"}`))
+	req.Header.Set("Content-Type", "application/json")
+	rec = httptest.NewRecorder()
+	h1.ServeHTTP(rec, req)
+	if rec.Code != http.StatusConflict {
+		t.Errorf("PATCH conflict = %d, want 409", rec.Code)
+	}
+
+	// Pagination body check across both pages (deterministic regardless of OS clock granularity).
+	fetchPage := func(target string) userListResponse {
+		t.Helper()
+		rec := httptest.NewRecorder()
+		h1.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, target, nil))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("GET %s = %d, want 200", target, rec.Code)
+		}
+		var page userListResponse
+		if err := json.NewDecoder(rec.Body).Decode(&page); err != nil {
+			t.Fatalf("decode %s: %v", target, err)
+		}
+		return page
+	}
+
+	page1 := fetchPage("/users?limit=1&offset=0")
+	page2 := fetchPage("/users?limit=1&offset=1")
+	if page1.Total != 2 || page1.Limit != 1 || page1.Offset != 0 || len(page1.Items) != 1 {
+		t.Fatalf("page1 = %+v", page1)
+	}
+	if page2.Total != 2 || page2.Limit != 1 || page2.Offset != 1 || len(page2.Items) != 1 {
+		t.Fatalf("page2 = %+v", page2)
+	}
+	gotIDs := map[string]bool{page1.Items[0].ID: true, page2.Items[0].ID: true}
+	if !gotIDs[u1.ID] || !gotIDs[u2.ID] {
+		t.Errorf("expected users %s and %s across pages, got %s and %s", u1.ID, u2.ID, page1.Items[0].ID, page2.Items[0].ID)
+	}
+
+	// Simulate full server restart with same SQLite file.
+	if err := repo1.Close(); err != nil {
+		t.Fatalf("close repo1: %v", err)
+	}
+	repo2, err := repository.NewSQLiteUserRepository(context.Background(), dbPath)
+	if err != nil {
+		t.Fatalf("reopen repo2: %v", err)
+	}
+	defer func() { _ = repo2.Close() }()
+	h2 := NewHandler(service.NewUserService(repo2), logger, 5*time.Second)
+
+	rec = httptest.NewRecorder()
+	h2.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/users", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET /users after restart = %d, want 200", rec.Code)
+	}
+	var afterRestart userListResponse
+	if err := json.NewDecoder(rec.Body).Decode(&afterRestart); err != nil {
+		t.Fatalf("decode afterRestart: %v", err)
+	}
+	if afterRestart.Total != 2 || len(afterRestart.Items) != 2 {
+		t.Errorf("after restart = %+v, want 2 persisted users", afterRestart)
 	}
 }
