@@ -168,3 +168,71 @@ func TestPatchRejectsEmptyAndValidatesOnlyProvidedFields(t *testing.T) {
 		t.Errorf("Patch() = %+v, want DisplayName updated and Username intact", updated)
 	}
 }
+
+func TestRegisterValidationTable(t *testing.T) {
+	tests := []struct {
+		name    string
+		input   RegisterInput
+		wantErr bool
+	}{
+		{name: "valid user", input: RegisterInput{"ana.garcia_1-2", "ana@example.com", "Ana García"}, wantErr: false},
+		{name: "username too short", input: RegisterInput{"ab", "ana@example.com", "Ana"}, wantErr: true},
+		{name: "username invalid chars", input: RegisterInput{"ana garcia!", "ana@example.com", "Ana"}, wantErr: true},
+		{name: "email missing tld", input: RegisterInput{"ana.garcia", "ana@localhost", "Ana"}, wantErr: true},
+		{name: "email with display name wrapper", input: RegisterInput{"ana.garcia", "Ana <ana@example.com>", "Ana"}, wantErr: true},
+		{name: "displayName only spaces", input: RegisterInput{"ana.garcia", "ana@example.com", "   "}, wantErr: true},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			svc := NewUserService(newMockRepo())
+			_, err := svc.Register(context.Background(), tc.input)
+			if tc.wantErr && !errors.Is(err, domain.ErrValidation) {
+				t.Errorf("Register() err = %v, want ErrValidation", err)
+			}
+			if !tc.wantErr && err != nil {
+				t.Errorf("Register() unexpected err = %v", err)
+			}
+		})
+	}
+}
+
+func TestServiceReplaceDeleteListCountHealth(t *testing.T) {
+	repo := newMockRepo()
+	svc := NewUserService(repo)
+	ctx := context.Background()
+
+	u, err := svc.Register(ctx, RegisterInput{"user1", "u1@example.com", "User One"})
+	if err != nil {
+		t.Fatalf("Register() error: %v", err)
+	}
+
+	replaced, err := svc.Replace(ctx, u.ID, RegisterInput{"user1.new", "u1.new@example.com", "User One New"})
+	if err != nil {
+		t.Fatalf("Replace() error: %v", err)
+	}
+	if !replaced.RegisteredAt.Equal(u.RegisteredAt) || replaced.Username != "user1.new" {
+		t.Errorf("Replace() did not preserve RegisteredAt or update Username: %+v", replaced)
+	}
+
+	items, total, err := svc.List(ctx, domain.UserFilter{Limit: 0, Offset: -1})
+	if err != nil || total != 1 || len(items) != 1 {
+		t.Fatalf("List() = (%d, %d, %v), want (1, 1, nil)", len(items), total, err)
+	}
+
+	count, err := svc.Count(ctx)
+	if err != nil || count != 1 {
+		t.Fatalf("Count() = (%d, %v), want (1, nil)", count, err)
+	}
+
+	if err := svc.Health(ctx); err != nil {
+		t.Fatalf("Health() unexpected error: %v", err)
+	}
+
+	if err := svc.Delete(ctx, u.ID); err != nil {
+		t.Fatalf("Delete() error: %v", err)
+	}
+	if err := svc.Delete(ctx, u.ID); !errors.Is(err, domain.ErrNotFound) {
+		t.Errorf("second Delete() error = %v, want ErrNotFound", err)
+	}
+}

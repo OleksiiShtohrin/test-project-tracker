@@ -9,6 +9,17 @@ import (
 	"time"
 )
 
+func TestNewClientInvalidBaseURL(t *testing.T) {
+	badURLs := []string{"", "not-a-url", "ftp://localhost:8080", "http://", "://bad"}
+	for _, raw := range badURLs {
+		t.Run(raw, func(t *testing.T) {
+			if _, err := New(raw, "", time.Second); err == nil {
+				t.Errorf("New(%q) expected error, got nil", raw)
+			}
+		})
+	}
+}
+
 func TestClientAuthHeaderAndAPIError(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Authorization") != "Bearer test-jwt-token" {
@@ -25,7 +36,10 @@ func TestClientAuthHeaderAndAPIError(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	client := New(srv.URL, "test-jwt-token", 5*time.Second)
+	client, err := New(srv.URL, "test-jwt-token", 5*time.Second)
+	if err != nil {
+		t.Fatalf("New() error = %v", err)
+	}
 
 	total, err := client.HeadUsers(context.Background())
 	if err != nil || total != 7 {

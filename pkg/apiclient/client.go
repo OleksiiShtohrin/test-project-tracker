@@ -76,16 +76,22 @@ type Client struct {
 	httpClient *http.Client
 }
 
-// New creates a new API client.
-func New(baseURL, token string, timeout time.Duration) *Client {
+// New validates baseURL and creates a new API client.
+func New(baseURL, token string, timeout time.Duration) (*Client, error) {
+	u, err := url.Parse(strings.TrimSpace(baseURL))
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+		return nil, fmt.Errorf("invalid baseURL %q: must be a valid http(s) URL", baseURL)
+	}
 	if timeout <= 0 {
 		timeout = 10 * time.Second
 	}
 	return &Client{
-		baseURL: strings.TrimRight(baseURL, "/"),
+		baseURL: strings.TrimRight(u.String(), "/"),
 		token:   strings.TrimSpace(token),
-		httpClient: &http.Client{Timeout: timeout},
-	}
+		httpClient: &http.Client{
+			Timeout: timeout,
+		},
+	}, nil
 }
 
 func (c *Client) Health(ctx context.Context) (HealthResponse, error) {
