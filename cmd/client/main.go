@@ -17,7 +17,6 @@ import (
 type commonFlags struct {
 	baseURL    string
 	serverPort int
-	token      string
 	timeout    time.Duration
 }
 
@@ -25,7 +24,6 @@ func bindCommonFlags(fs *flag.FlagSet) *commonFlags {
 	cf := &commonFlags{}
 	fs.StringVar(&cf.baseURL, "base-url", "http://127.0.0.1:8080", "API base URL")
 	fs.IntVar(&cf.serverPort, "server-port", 0, "server port; overrides the port in --base-url")
-	fs.StringVar(&cf.token, "token", os.Getenv("ACCESS_TOKEN"), "Bearer token (defaults to ACCESS_TOKEN env var)")
 	fs.DurationVar(&cf.timeout, "timeout", 10*time.Second, "HTTP client timeout")
 	return cf
 }
@@ -40,7 +38,7 @@ func (cf *commonFlags) newClient() (*apiclient.Client, error) {
 		u.Host = fmt.Sprintf("%s:%d", u.Hostname(), cf.serverPort)
 		rawURL = u.String()
 	}
-	return apiclient.New(rawURL, cf.token, cf.timeout)
+	return apiclient.New(rawURL, cf.timeout)
 }
 
 func main() {

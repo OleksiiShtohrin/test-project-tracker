@@ -3,12 +3,10 @@ package domain
 import "errors"
 
 var (
-	ErrNotFound     = errors.New("user not found")
-	ErrConflict     = errors.New("username or email already exists")
-	ErrForbidden    = errors.New("forbidden")
-	ErrUnauthorized = errors.New("unauthorized")
-	ErrUnavailable  = errors.New("persistence unavailable")
-	ErrValidation   = errors.New("validation failed")
+	ErrNotFound    = errors.New("user not found")
+	ErrConflict    = errors.New("username or email already exists")
+	ErrUnavailable = errors.New("persistence unavailable")
+	ErrValidation  = errors.New("validation failed")
 )
 
 // FieldError describes a single invalid field for the OpenAPI Error.details array.
