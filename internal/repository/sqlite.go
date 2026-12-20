@@ -10,7 +10,7 @@ import (
 	"strings"
 	"time"
 
-	_ "modernc.org/sqlite"
+	sqlite "modernc.org/sqlite"
 
 	"github.com/OleksiiShtohrin/test-project-tracker/internal/domain"
 	"github.com/OleksiiShtohrin/test-project-tracker/migrations"
@@ -328,6 +328,11 @@ func (r *SQLiteUserRepository) Delete(ctx context.Context, id string) error {
 	return nil
 }
 
+const (
+	sqliteConstraintPrimaryKey = 1555
+	sqliteConstraintUnique     = 2067
+)
+
 func translateError(err error) error {
 	if err == nil {
 		return nil
@@ -338,8 +343,11 @@ func translateError(err error) error {
 	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
 		return err
 	}
-	if strings.Contains(err.Error(), "UNIQUE constraint failed") {
-		return fmt.Errorf("%w", domain.ErrConflict)
+	var sqliteErr *sqlite.Error
+	if errors.As(err, &sqliteErr) {
+		if sqliteErr.Code() == sqliteConstraintUnique || sqliteErr.Code() == sqliteConstraintPrimaryKey {
+			return fmt.Errorf("%w", domain.ErrConflict)
+		}
 	}
 	return fmt.Errorf("%w: %v", domain.ErrUnavailable, err)
 }
